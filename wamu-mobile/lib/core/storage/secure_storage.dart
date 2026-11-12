@@ -26,6 +26,7 @@ class SecureStorageService {
   static const _refreshKey = 'refresh_token';
   static const _userIdKey = 'user_id';
   static const _phoneKey = 'phone';
+  static const _emailKey = 'email';
   static const _userSnapshotKey = 'user_snapshot';
 
   Future<void> _prefsWrite(String key, String value) async {
@@ -93,6 +94,9 @@ class SecureStorageService {
   Future<void> savePhone(String phone) => _write(_phoneKey, phone);
   Future<String?> getPhone() => _read(_phoneKey);
 
+  Future<void> saveEmail(String email) => _write(_emailKey, email);
+  Future<String?> getEmail() => _read(_emailKey);
+
   Future<void> saveUserSnapshot(String json) => _write(_userSnapshotKey, json);
   Future<String?> getUserSnapshot() => _read(_userSnapshotKey);
 
@@ -106,6 +110,7 @@ class SecureStorageService {
     await _delete(_refreshKey);
     await _delete(_userIdKey);
     await _delete(_phoneKey);
+    await _delete(_emailKey);
     await _delete(_userSnapshotKey);
     // Per-account UI prefs — avoid leaking hidden-order state across logins.
     await _delete('wamu_hidden_order_ids');

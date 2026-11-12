@@ -119,6 +119,8 @@ Minimum for a working demo:
 - `SECRET_KEY` (≥32 chars, not a placeholder)
 - `DATABASE_URL`, `REDIS_URL`, `CELERY_BROKER_URL`
 - `OTP_MOCK_MODE=true`, `PAYMENT_MOCK_AUTO_SUCCESS=true` (until live rails)
+- Email signup: `EMAIL_PROVIDER=mock` (default) or `resend` + `RESEND_API_KEY` + `EMAIL_FROM`; `REFRESH_TOKEN_EXPIRE_DAYS=180`
+- New users: `POST /api/v1/auth/request-email-otp` + `verify-email-otp`. Phone OTP remains for legacy/admin (`+256788578208`).
 - `PUBLIC_API_BASE=https://….up.railway.app`
 - `S3_ENABLED=false` (default)
 - `REALTIME_USE_REDIS=true`

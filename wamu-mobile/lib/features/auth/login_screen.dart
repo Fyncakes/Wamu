@@ -10,9 +10,10 @@ import '../../core/theme/app_theme.dart';
 import '../../shared/utils/phone_normalize.dart';
 import '../../shared/widgets/wamu_logo.dart';
 import 'auth_provider.dart';
+import 'otp_screen.dart';
 import 'qr_scan_page.dart';
 
-/// Phone login — branded welcome into Wamu.
+/// Email-first signup / login — phone OTP kept as fallback for existing accounts.
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
 
@@ -21,14 +22,23 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
+  final _emailController = TextEditingController();
   final _phoneController = TextEditingController(text: '+256');
   final _formKey = GlobalKey<FormState>();
   bool _loading = false;
+  bool _usePhone = false;
 
   @override
   void dispose() {
+    _emailController.dispose();
     _phoneController.dispose();
     super.dispose();
+  }
+
+  bool _isValidEmail(String? value) {
+    final v = (value ?? '').trim();
+    if (v.isEmpty) return false;
+    return RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v);
   }
 
   Future<void> _submit() async {
@@ -40,9 +50,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
     setState(() => _loading = true);
     try {
-      final phone = normalizeUgPhone(_phoneController.text);
-      await ref.read(authProvider.notifier).requestOtp(phone);
-      if (mounted) context.push('/otp', extra: phone);
+      if (_usePhone) {
+        final phone = normalizeUgPhone(_phoneController.text);
+        await ref.read(authProvider.notifier).requestOtp(phone);
+        if (mounted) {
+          context.push('/otp', extra: OtpRouteArgs(phone: phone));
+        }
+      } else {
+        final email = _emailController.text.trim().toLowerCase();
+        await ref.read(authProvider.notifier).requestEmailOtp(email);
+        if (mounted) {
+          context.push('/otp', extra: OtpRouteArgs(email: email));
+        }
+      }
     } catch (e) {
       if (mounted) {
         final msg = e.toString();
@@ -52,7 +72,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 msg.contains('timed out') ||
                 msg.contains('Cannot reach')
             ? 'Cannot reach the server. Open Wamu server and scan the QR or paste your Wamu URL.'
-            : 'Could not send code. Check your number and try again.';
+            : _usePhone
+                ? 'Could not send code. Check your number and try again.'
+                : 'Could not send code. Check your email and try again.';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(hint), duration: const Duration(seconds: 8)),
         );
@@ -184,20 +206,33 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                   SizedBox(height: 36),
                   Text(
-                    'Your phone number',
+                    _usePhone ? 'Your phone number' : 'Your email',
                     style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
                   ),
                   SizedBox(height: 10),
-                  TextFormField(
-                    controller: _phoneController,
-                    keyboardType: TextInputType.phone,
-                    decoration: InputDecoration(
-                      hintText: '+256 7XX XXX XXX',
-                      prefixIcon: Icon(Icons.phone_iphone),
+                  if (_usePhone)
+                    TextFormField(
+                      controller: _phoneController,
+                      keyboardType: TextInputType.phone,
+                      decoration: InputDecoration(
+                        hintText: '+256 7XX XXX XXX',
+                        prefixIcon: Icon(Icons.phone_iphone),
+                      ),
+                      validator: (v) =>
+                          v != null && isValidUgPhone(v) ? null : 'Enter a valid Ugandan number',
+                    )
+                  else
+                    TextFormField(
+                      controller: _emailController,
+                      keyboardType: TextInputType.emailAddress,
+                      autofillHints: const [AutofillHints.email],
+                      decoration: const InputDecoration(
+                        hintText: 'you@example.com',
+                        prefixIcon: Icon(Icons.mail_outline),
+                      ),
+                      validator: (v) =>
+                          _isValidEmail(v) ? null : 'Enter a valid email address',
                     ),
-                    validator: (v) =>
-                        v != null && isValidUgPhone(v) ? null : 'Enter a valid Ugandan number',
-                  ),
                   SizedBox(height: 18),
                   ElevatedButton(
                     onPressed: _loading ? null : _submit,
@@ -209,7 +244,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           )
                         : Text('Continue'),
                   ),
-                  SizedBox(height: 12),
+                  SizedBox(height: 8),
+                  TextButton(
+                    onPressed: _loading
+                        ? null
+                        : () => setState(() => _usePhone = !_usePhone),
+                    child: Text(
+                      _usePhone ? 'Use email instead' : 'Use phone number instead',
+                    ),
+                  ),
+                  SizedBox(height: 4),
                   OutlinedButton.icon(
                     onPressed: _loading ? null : _scanAccountQr,
                     icon: Icon(Icons.qr_code_scanner),

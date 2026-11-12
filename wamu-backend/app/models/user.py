@@ -6,7 +6,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, String, Text, func
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Enum, ForeignKey, String, Text, func
 from sqlalchemy.dialects.postgresql import INET, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -31,7 +31,8 @@ class UserRole(str, enum.Enum):
 class User(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "users"
 
-    phone: Mapped[str] = mapped_column(String(20), unique=True, nullable=False, index=True)
+    # Nullable for email-first signup; MoMo / KYC still collect phone later.
+    phone: Mapped[str | None] = mapped_column(String(20), unique=True, nullable=True, index=True)
     email: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True, index=True)
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default=UserStatus.ACTIVE.value
@@ -95,8 +96,17 @@ class OtpChallenge(UUIDMixin, Base):
     """Short-lived OTP records. Codes stored hashed only."""
 
     __tablename__ = "otp_challenges"
+    __table_args__ = (
+        CheckConstraint(
+            "(channel = 'PHONE' AND phone IS NOT NULL AND email IS NULL) OR "
+            "(channel = 'EMAIL' AND email IS NOT NULL AND phone IS NULL)",
+            name="otp_challenges_channel_target",
+        ),
+    )
 
-    phone: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    phone: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    channel: Mapped[str] = mapped_column(String(16), nullable=False, default="PHONE")
     code_hash: Mapped[str] = mapped_column(Text, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     attempts: Mapped[int] = mapped_column(default=0, nullable=False)

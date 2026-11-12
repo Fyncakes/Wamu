@@ -28,6 +28,18 @@ class AuthRepository {
     }
   }
 
+  Future<void> requestEmailOtp(String email) async {
+    try {
+      final normalized = email.trim().toLowerCase();
+      await _client.post('/auth/request-email-otp', data: {'email': normalized});
+      try {
+        await _storage.saveEmail(normalized);
+      } catch (_) {}
+    } on DioException catch (e) {
+      throw _mapDio(e, fallback: 'Failed to send email code');
+    }
+  }
+
   Future<UserModel> verifyOtp(String phone, String code) async {
     try {
       final response = await _client.post('/auth/verify-otp', data: {
@@ -39,6 +51,23 @@ class AuthRepository {
         throw StateError('Unexpected login response from server');
       }
       return await _persistSession(Map<String, dynamic>.from(raw), phoneHint: phone);
+    } on DioException catch (e) {
+      throw _mapDio(e, fallback: 'Verification failed');
+    }
+  }
+
+  Future<UserModel> verifyEmailOtp(String email, String code) async {
+    try {
+      final normalized = email.trim().toLowerCase();
+      final response = await _client.post('/auth/verify-email-otp', data: {
+        'email': normalized,
+        'code': code,
+      });
+      final raw = response.data;
+      if (raw is! Map) {
+        throw StateError('Unexpected login response from server');
+      }
+      return await _persistSession(Map<String, dynamic>.from(raw), emailHint: normalized);
     } on DioException catch (e) {
       throw _mapDio(e, fallback: 'Verification failed');
     }
@@ -97,7 +126,11 @@ class AuthRepository {
     } catch (_) {}
   }
 
-  Future<UserModel> _persistSession(Map<String, dynamic> data, {String? phoneHint}) async {
+  Future<UserModel> _persistSession(
+    Map<String, dynamic> data, {
+    String? phoneHint,
+    String? emailHint,
+  }) async {
     final access = data['access_token']?.toString();
     final refresh = data['refresh_token']?.toString();
     if (access == null || access.isEmpty) {
@@ -112,6 +145,8 @@ class AuthRepository {
     await _cacheUser(user);
     final phone = phoneHint ?? user.phone;
     if (phone.isNotEmpty) await _storage.savePhone(phone);
+    final email = (emailHint ?? user.email)?.trim();
+    if (email != null && email.isNotEmpty) await _storage.saveEmail(email);
     return user;
   }
 
@@ -405,8 +440,17 @@ class AuthNotifier extends StateNotifier<AuthState> {
     await _repo.requestOtp(phone);
   }
 
+  Future<void> requestEmailOtp(String email) async {
+    await _repo.requestEmailOtp(email);
+  }
+
   Future<void> verifyOtp(String phone, String code) async {
     final user = await _repo.verifyOtp(phone, code);
+    state = _stateFor(user, verified: true);
+  }
+
+  Future<void> verifyEmailOtp(String email, String code) async {
+    final user = await _repo.verifyEmailOtp(email, code);
     state = _stateFor(user, verified: true);
   }
 

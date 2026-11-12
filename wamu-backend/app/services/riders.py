@@ -655,7 +655,8 @@ async def enroll_as_rider(
         parts = [user.profile.first_name or "", user.profile.last_name or ""]
         name = " ".join(p for p in parts if p).strip()
     if not name:
-        name = f"Rider {user.phone[-4:]}"
+        suffix = (user.phone or user.email or "new")[-4:]
+        name = f"Rider {suffix}"
 
     rider = RiderProfile(
         user_id=user.id,

@@ -6,11 +6,22 @@ import '../../core/storage/secure_storage.dart';
 import '../../core/theme/app_theme.dart';
 import 'auth_provider.dart';
 
-/// OTP verification — code sent to the user's phone.
-class OtpScreen extends ConsumerStatefulWidget {
-  const OtpScreen({super.key, required this.phone});
+/// Destination for the OTP route (email or phone).
+class OtpRouteArgs {
+  const OtpRouteArgs({this.email, this.phone});
 
-  final String phone;
+  final String? email;
+  final String? phone;
+
+  bool get isEmail => (email ?? '').trim().isNotEmpty;
+}
+
+/// OTP verification — code sent to email or phone.
+class OtpScreen extends ConsumerStatefulWidget {
+  const OtpScreen({super.key, this.email, this.phone});
+
+  final String? email;
+  final String? phone;
 
   @override
   ConsumerState<OtpScreen> createState() => _OtpScreenState();
@@ -19,19 +30,34 @@ class OtpScreen extends ConsumerStatefulWidget {
 class _OtpScreenState extends ConsumerState<OtpScreen> {
   final _otpController = TextEditingController();
   bool _loading = false;
-  late String _phone = widget.phone;
+  late String _email = widget.email?.trim() ?? '';
+  late String _phone = widget.phone?.trim() ?? '';
+
+  bool get _isEmail => _email.isNotEmpty;
+
+  String get _destination => _isEmail ? _email : _phone;
 
   @override
   void initState() {
     super.initState();
-    _resolvePhone();
+    _resolveDestination();
   }
 
-  Future<void> _resolvePhone() async {
-    if (_phone.trim().isNotEmpty) return;
-    final saved = await ref.read(secureStorageProvider).getPhone();
-    if (saved != null && saved.isNotEmpty && mounted) {
-      setState(() => _phone = saved);
+  Future<void> _resolveDestination() async {
+    if (_destination.isNotEmpty) return;
+    final storage = ref.read(secureStorageProvider);
+    if (_email.isEmpty) {
+      final savedEmail = await storage.getEmail();
+      if (savedEmail != null && savedEmail.isNotEmpty && mounted) {
+        setState(() => _email = savedEmail);
+        return;
+      }
+    }
+    if (_phone.isEmpty) {
+      final savedPhone = await storage.getPhone();
+      if (savedPhone != null && savedPhone.isNotEmpty && mounted) {
+        setState(() => _phone = savedPhone);
+      }
     }
   }
 
@@ -42,15 +68,26 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
   }
 
   Future<void> _verify() async {
-    if (_phone.trim().isEmpty) {
+    if (_destination.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Missing phone number — go back and try again')),
+        SnackBar(
+          content: Text(
+            _isEmail
+                ? 'Missing email — go back and try again'
+                : 'Missing phone number — go back and try again',
+          ),
+        ),
       );
       return;
     }
     setState(() => _loading = true);
     try {
-      await ref.read(authProvider.notifier).verifyOtp(_phone, _otpController.text.trim());
+      final code = _otpController.text.trim();
+      if (_isEmail) {
+        await ref.read(authProvider.notifier).verifyEmailOtp(_email, code);
+      } else {
+        await ref.read(authProvider.notifier).verifyOtp(_phone, code);
+      }
       if (!mounted) return;
       final auth = ref.read(authProvider);
       if (auth.status == AuthStatus.needsProfile) {
@@ -69,10 +106,37 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
     }
   }
 
+  Future<void> _resend() async {
+    if (_destination.isEmpty) return;
+    setState(() => _loading = true);
+    try {
+      if (_isEmail) {
+        await ref.read(authProvider.notifier).requestEmailOtp(_email);
+      } else {
+        await ref.read(authProvider.notifier).requestOtp(_phone);
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Code sent again')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text('Verify your number')),
+      appBar: AppBar(
+        title: Text(_isEmail ? 'Verify your email' : 'Verify your number'),
+      ),
       body: Padding(
         padding: EdgeInsets.all(24),
         child: Column(
@@ -84,7 +148,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
             ),
             SizedBox(height: 6),
             Text(
-              _phone.isEmpty ? '…' : _phone,
+              _destination.isEmpty ? '…' : _destination,
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     color: AppTheme.accentGreen,
                     fontWeight: FontWeight.w700,
@@ -114,27 +178,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
             ),
             const SizedBox(height: 16),
             TextButton(
-              onPressed: _loading || _phone.isEmpty
-                  ? null
-                  : () async {
-                      setState(() => _loading = true);
-                      try {
-                        await ref.read(authProvider.notifier).requestOtp(_phone);
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Code sent again')),
-                          );
-                        }
-                      } catch (e) {
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('$e')),
-                          );
-                        }
-                      } finally {
-                        if (mounted) setState(() => _loading = false);
-                      }
-                    },
+              onPressed: _loading || _destination.isEmpty ? null : _resend,
               child: const Text('Resend code'),
             ),
             const SizedBox(height: 8),

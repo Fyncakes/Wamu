@@ -111,7 +111,7 @@ def _display_name(user: User | None) -> str:
             return name
         if user.profile.username:
             return f"@{user.profile.username}"
-    return user.phone
+    return user.phone or user.email or "Wamu user"
 
 
 def _profile_avatar(user: User | None) -> str | None:

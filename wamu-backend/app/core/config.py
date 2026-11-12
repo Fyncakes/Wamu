@@ -37,7 +37,8 @@ class Settings(BaseSettings):
     sql_echo: bool = False
     secret_key: str = "change-me-in-production-use-long-random-string"
     access_token_expire_minutes: int = 30
-    refresh_token_expire_days: int = 30
+    # Long-lived refresh so email-verified devices stay signed in.
+    refresh_token_expire_days: int = 180
     # Short-lived tickets for WebSocket handshake (avoid long JWT in URLs/logs)
     ws_ticket_expire_seconds: int = 60
 
@@ -54,6 +55,10 @@ class Settings(BaseSettings):
     africastalking_username: str = ""
     africastalking_api_key: str = ""
     africastalking_sender_id: str = ""
+    # Email OTP — mock | resend (Resend used when OTP_MOCK_MODE=false)
+    email_provider: str = "mock"
+    resend_api_key: str = ""
+    email_from: str = ""
 
     # Demo/default: local disk. Set S3_ENABLED=true when MinIO is up.
     s3_enabled: bool = False

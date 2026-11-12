@@ -13,6 +13,8 @@ from app.schemas.auth import (
     DeviceLinkClaimRequest,
     DeviceLinkCreateResponse,
     DeviceLinkStatusResponse,
+    EmailOtpVerifyRequest,
+    EmailRequest,
     OtpVerifyRequest,
     PhoneRequest,
     RefreshRequest,
@@ -30,8 +32,6 @@ async def request_otp(body: PhoneRequest, request: Request, db: AsyncSession = D
     if not settings.otp_mock_mode:
         ip = client_ip(request)
         if await is_rate_limited(f"otp-ip:{ip}", settings.rate_limit_otp_per_hour * 3, 3600):
-            from fastapi import HTTPException
-
             raise HTTPException(status_code=429, detail="Too many OTP requests from this IP")
     return await auth_service.request_otp(db, body.phone)
 
@@ -48,6 +48,37 @@ async def verify_otp(
     return await auth_service.verify_otp(
         db,
         phone=body.phone,
+        code=body.code,
+        device_name=body.device_name,
+        device_id=body.device_id,
+        ip_address=ip,
+    )
+
+
+@router.post("/request-email-otp")
+async def request_email_otp(
+    body: EmailRequest, request: Request, db: AsyncSession = Depends(get_db)
+):
+    if not settings.otp_mock_mode:
+        ip = client_ip(request)
+        if await is_rate_limited(f"otp-email-ip:{ip}", settings.rate_limit_otp_per_hour * 3, 3600):
+            raise HTTPException(status_code=429, detail="Too many OTP requests from this IP")
+    return await auth_service.request_email_otp(db, body.email)
+
+
+@router.post("/verify-email-otp", response_model=TokenResponse)
+async def verify_email_otp(
+    body: EmailOtpVerifyRequest, request: Request, db: AsyncSession = Depends(get_db)
+):
+    ip = client_ip(request)
+    email = str(body.email).strip().lower()
+    if await is_rate_limited(f"otp-verify-email:{email}", 8, 600):
+        raise HTTPException(status_code=429, detail="Too many code attempts. Wait and try again.")
+    if await is_rate_limited(f"otp-verify-ip:{ip}", 30, 600):
+        raise HTTPException(status_code=429, detail="Too many code attempts. Wait and try again.")
+    return await auth_service.verify_email_otp(
+        db,
+        email=email,
         code=body.code,
         device_name=body.device_name,
         device_id=body.device_id,

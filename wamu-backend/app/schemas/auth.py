@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 
 class PhoneRequest(BaseModel):
@@ -17,6 +17,27 @@ class OtpVerifyRequest(BaseModel):
     code: str = Field(min_length=4, max_length=8)
     device_name: str | None = None
     device_id: str | None = None
+
+
+class EmailRequest(BaseModel):
+    email: EmailStr
+
+    @field_validator("email")
+    @classmethod
+    def _normalize_email(cls, value: EmailStr) -> str:
+        return str(value).strip().lower()
+
+
+class EmailOtpVerifyRequest(BaseModel):
+    email: EmailStr
+    code: str = Field(min_length=4, max_length=8)
+    device_name: str | None = None
+    device_id: str | None = None
+
+    @field_validator("email")
+    @classmethod
+    def _normalize_email(cls, value: EmailStr) -> str:
+        return str(value).strip().lower()
 
 
 class TokenResponse(BaseModel):
@@ -92,11 +113,12 @@ class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    phone: str
-    email: str | None
+    phone: str | None = None
+    email: str | None = None
     status: str
     role: str
-    phone_verified: bool
+    phone_verified: bool = False
+    email_verified: bool = False
     profile: UserProfileResponse | None = None
     created_at: datetime | None = None
     last_seen_at: datetime | None = None

@@ -122,7 +122,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/otp',
         builder: (context, state) {
-          final phone = state.extra as String? ?? '';
+          final extra = state.extra;
+          if (extra is OtpRouteArgs) {
+            return OtpScreen(email: extra.email, phone: extra.phone);
+          }
+          // Legacy: phone string only.
+          final phone = extra as String? ?? '';
           return OtpScreen(phone: phone);
         },
       ),

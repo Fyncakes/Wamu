@@ -20,6 +20,7 @@ from app.core.security import (
     generate_refresh_token,
     hash_token,
 )
+from app.integrations.email.provider import get_email_provider
 from app.integrations.sms.provider import get_sms_provider
 from app.models.user import DeviceLinkChallenge, OtpChallenge, Session, User, UserProfile, UserRole
 from app.schemas.auth import (
@@ -32,6 +33,10 @@ from app.schemas.auth import (
 settings = get_settings()
 
 
+def normalize_email(email: str) -> str:
+    return (email or "").strip().lower()
+
+
 async def request_otp(db: AsyncSession, phone: str) -> dict:
     # Mock/dev: do not throttle demo chips — tunnel shares one public IP.
     if not settings.otp_mock_mode and await is_rate_limited(
@@ -42,6 +47,8 @@ async def request_otp(db: AsyncSession, phone: str) -> dict:
     code = settings.otp_mock_code if settings.otp_mock_mode else generate_otp()
     challenge = OtpChallenge(
         phone=phone,
+        email=None,
+        channel="PHONE",
         code_hash=hash_token(code),
         expires_at=datetime.now(timezone.utc) + timedelta(seconds=settings.otp_expire_seconds),
     )
@@ -49,6 +56,36 @@ async def request_otp(db: AsyncSession, phone: str) -> dict:
     await db.flush()
     try:
         await get_sms_provider().send_otp(phone, code)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {
+        "message": "OTP sent",
+        "expires_in": settings.otp_expire_seconds,
+    }
+
+
+async def request_email_otp(db: AsyncSession, email: str) -> dict:
+    email = normalize_email(email)
+    if not email or "@" not in email:
+        raise HTTPException(status_code=400, detail="Valid email is required")
+
+    if not settings.otp_mock_mode and await is_rate_limited(
+        f"otp-email:{email}", settings.rate_limit_otp_per_hour, 3600
+    ):
+        raise HTTPException(status_code=429, detail="Too many OTP requests. Try later.")
+
+    code = settings.otp_mock_code if settings.otp_mock_mode else generate_otp()
+    challenge = OtpChallenge(
+        phone=None,
+        email=email,
+        channel="EMAIL",
+        code_hash=hash_token(code),
+        expires_at=datetime.now(timezone.utc) + timedelta(seconds=settings.otp_expire_seconds),
+    )
+    db.add(challenge)
+    await db.flush()
+    try:
+        await get_email_provider().send_otp(email, code)
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return {
@@ -66,33 +103,8 @@ async def verify_otp(
     device_id: str | None,
     ip_address: str | None = None,
 ) -> TokenResponse:
-    result = await db.execute(
-        select(OtpChallenge)
-        .where(
-            OtpChallenge.phone == phone,
-            OtpChallenge.consumed_at.is_(None),
-        )
-        .order_by(OtpChallenge.created_at.desc())
-        .limit(1)
-    )
-    challenge = result.scalar_one_or_none()
-    if challenge is None:
-        raise HTTPException(status_code=400, detail="No OTP requested")
-    now = datetime.now(timezone.utc)
-    expires = challenge.expires_at
-    if expires.tzinfo is None:
-        expires = expires.replace(tzinfo=timezone.utc)
-    if expires < now:
-        raise HTTPException(status_code=400, detail="OTP expired")
-    if challenge.attempts >= 5:
-        raise HTTPException(status_code=400, detail="Too many attempts")
-
-    challenge.attempts += 1
-    if hash_token(code) != challenge.code_hash:
-        await db.flush()
-        raise HTTPException(status_code=400, detail="Invalid OTP")
-
-    challenge.consumed_at = datetime.now(timezone.utc)
+    challenge = await _latest_open_challenge(db, phone=phone, email=None)
+    await _consume_otp_challenge(db, challenge, code)
 
     user_result = await db.execute(
         select(User).options(selectinload(User.profile)).where(User.phone == phone)
@@ -127,6 +139,92 @@ async def verify_otp(
         ip_address=ip_address,
         is_new_user=is_new,
     )
+
+
+async def verify_email_otp(
+    db: AsyncSession,
+    *,
+    email: str,
+    code: str,
+    device_name: str | None,
+    device_id: str | None,
+    ip_address: str | None = None,
+) -> TokenResponse:
+    email = normalize_email(email)
+    challenge = await _latest_open_challenge(db, phone=None, email=email)
+    await _consume_otp_challenge(db, challenge, code)
+
+    user_result = await db.execute(
+        select(User).options(selectinload(User.profile)).where(User.email == email)
+    )
+    user = user_result.scalar_one_or_none()
+    is_new = False
+    if user is None:
+        is_new = True
+        user = User(
+            phone=None,
+            email=email,
+            email_verified=True,
+            phone_verified=False,
+            role=UserRole.CUSTOMER.value,
+        )
+        db.add(user)
+        await db.flush()
+        db.add(UserProfile(user_id=user.id))
+        await db.flush()
+        await db.refresh(user, attribute_names=["profile"])
+    else:
+        user.email = email
+        user.email_verified = True
+    from app.services import account as account_service
+
+    await account_service.apply_login_status_rules(db, user)
+
+    return await issue_session(
+        db,
+        user,
+        device_name=device_name,
+        device_id=device_id,
+        ip_address=ip_address,
+        is_new_user=is_new,
+    )
+
+
+async def _latest_open_challenge(
+    db: AsyncSession, *, phone: str | None, email: str | None
+) -> OtpChallenge:
+    q = select(OtpChallenge).where(OtpChallenge.consumed_at.is_(None))
+    if phone is not None:
+        q = q.where(OtpChallenge.phone == phone, OtpChallenge.channel == "PHONE")
+    elif email is not None:
+        q = q.where(OtpChallenge.email == email, OtpChallenge.channel == "EMAIL")
+    else:
+        raise HTTPException(status_code=400, detail="No OTP requested")
+    result = await db.execute(q.order_by(OtpChallenge.created_at.desc()).limit(1))
+    challenge = result.scalar_one_or_none()
+    if challenge is None:
+        raise HTTPException(status_code=400, detail="No OTP requested")
+    return challenge
+
+
+async def _consume_otp_challenge(
+    db: AsyncSession, challenge: OtpChallenge, code: str
+) -> None:
+    now = datetime.now(timezone.utc)
+    expires = challenge.expires_at
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    if expires < now:
+        raise HTTPException(status_code=400, detail="OTP expired")
+    if challenge.attempts >= 5:
+        raise HTTPException(status_code=400, detail="Too many attempts")
+
+    challenge.attempts += 1
+    if hash_token(code) != challenge.code_hash:
+        await db.flush()
+        raise HTTPException(status_code=400, detail="Invalid OTP")
+
+    challenge.consumed_at = datetime.now(timezone.utc)
 
 
 async def issue_session(
